@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from sqlalchemy import text
 from app.core.config import settings
 from app.core.database import engine
+from app.api.router import api_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -21,6 +22,8 @@ app = FastAPI(
     version=settings.APP_VERSION,
     lifespan=lifespan   # управление жизненного цикла приложения
 )
+
+app.include_router(api_router)
 
 @app.get("/")
 async def root():
