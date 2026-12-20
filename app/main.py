@@ -8,6 +8,7 @@ from app.core.database import engine
 from app.api.routes.venues import router as venues_router
 from app.api.routes.catalog import router as catalog_router
 from app.api.routes.events import router as events_router
+from app.api.routes.auth import router as auth_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -27,6 +28,8 @@ app = FastAPI(
 app.include_router(venues_router)
 app.include_router(catalog_router)
 app.include_router(events_router)
+app.include_router(auth_router)
+
 @app.get("/")
 async def root():
     return {"message": "City Leisure API is running"}
