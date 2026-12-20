@@ -6,7 +6,7 @@ from sqlalchemy import text
 from app.core.config import settings
 from app.core.database import engine
 from app.api.routes.venues import router as venues_router
-
+from app.api.routes.catalog import router as catalog_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -24,7 +24,7 @@ app = FastAPI(
 )
 
 app.include_router(venues_router)
-
+app.include_router(catalog_router)
 
 @app.get("/")
 async def root():
