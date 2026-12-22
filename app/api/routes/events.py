@@ -1,16 +1,26 @@
 from datetime import datetime
 from typing import Literal
-
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
-
 from app.core.database import get_db
 from app.models.category import Category
 from app.models.enums import EventStatus
 from app.models.event import Event
 from app.schemas.event import EventListResponse
+from fastapi import Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.api.dependencies import get_db
+from app.api.permissions import require_role
+from app.models.user import User
+from app.models.venue import Venue
+from app.models.category import Category
+from app.models.event import Event
+from app.models.enums import Role, EventStatus
+from app.schemas.event import CreateEventRequest, EventResponse, MyEventsResponse
+from fastapi import Depends, HTTPException, Query, status
 
 
 router = APIRouter(
@@ -108,3 +118,108 @@ async def get_events(
         page=page,
         pageSize=page_size,
     )
+
+@router.post(
+    "",
+    response_model=EventResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_event(
+    data: CreateEventRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_role(Role.ORGANIZER)),
+):
+    venue = None
+
+    if data.venueId is not None:
+        result = await db.execute(
+            select(Venue).where(Venue.id == data.venueId)
+        )
+        venue = result.scalar_one_or_none()
+
+        if venue is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Venue not found",
+            )
+
+    categories = []
+
+    if data.categoryIds:
+        result = await db.execute(
+            select(Category).where(Category.id.in_(data.categoryIds))
+        )
+        categories = list(result.scalars().all())
+
+        if len(categories) != len(set(data.categoryIds)):
+            raise HTTPException(
+                status_code=404,
+                detail="One or more categories not found",
+            )
+
+    event = Event(
+        title=data.title,
+        description=data.description,
+        startsAt=data.startsAt,
+        endsAt=data.endsAt,
+        price=data.price,
+        ageRating=data.ageRating,
+        city=data.city,
+        status=EventStatus.DRAFT,
+        ownerId=current_user.id,
+        venueId=venue.id if venue else None,
+        categories=categories,
+    )
+
+    db.add(event)
+    await db.commit()
+
+    result = await db.execute(
+        select(Event)
+        .where(Event.id == event.id)
+        .options(
+            selectinload(Event.venue),
+            selectinload(Event.categories)
+        )
+    )
+
+    event = result.scalar_one()
+
+    return event
+
+@router.get("/my", response_model=MyEventsResponse)
+async def get_my_events(
+    page: int = Query(default=1, ge=1),
+    pageSize: int = Query(default=10, ge=1, le=50),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_role(Role.ORGANIZER)),
+):
+    # Считаем общее количество мероприятий организатора
+    count_result = await db.execute(
+        select(func.count(Event.id)).where(
+            Event.ownerId == current_user.id
+        )
+    )
+    total = count_result.scalar_one()
+
+    # Получаем страницу мероприятий
+    result = await db.execute(
+        select(Event)
+        .where(Event.ownerId == current_user.id)
+        .options(
+            selectinload(Event.venue),
+            selectinload(Event.categories),
+        )
+        .order_by(Event.createdAt.desc())
+        .offset((page - 1) * pageSize)
+        .limit(pageSize)
+    )
+
+    events = result.scalars().all()
+
+    return {
+        "items": events,
+        "total": total,
+        "page": page,
+        "pageSize": pageSize,
+    }
