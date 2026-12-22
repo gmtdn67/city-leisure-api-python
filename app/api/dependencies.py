@@ -3,11 +3,11 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import decode_token
 from app.models.user import User
-
+from jose import JWTError, jwt
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -47,3 +47,32 @@ async def get_current_user(
         raise unauthorized
 
     return user
+
+
+async def get_optional_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: AsyncSession = Depends(get_db),
+) -> User | None:
+    if credentials is None:
+        return None
+
+    try:
+        payload = jwt.decode(
+            credentials.credentials,
+            settings.JWT_SECRET_KEY,
+            algorithms=[settings.JWT_ALGORITHM],
+    )   
+        user_id = payload.get("sub")
+
+        if user_id is None:
+            return None
+
+        result = await db.execute(
+            select(User).where(User.id == int(user_id))
+        )
+
+        return result.scalar_one_or_none()
+
+    except (JWTError, ValueError, TypeError):
+        return None
+

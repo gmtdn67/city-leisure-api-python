@@ -12,7 +12,7 @@ from app.schemas.event import EventListResponse
 from fastapi import Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.api.dependencies import get_db
+from app.api.dependencies import get_db, get_optional_current_user
 from app.api.permissions import require_role
 from app.models.user import User
 from app.models.venue import Venue
@@ -223,3 +223,53 @@ async def get_my_events(
         "page": page,
         "pageSize": pageSize,
     }
+
+@router.get("/{event_id}", response_model=EventResponse)
+async def get_event(
+    event_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(get_optional_current_user),
+):
+    result = await db.execute(
+        select(Event)
+        .where(Event.id == event_id)
+        .options(
+            selectinload(Event.venue),
+            selectinload(Event.categories),
+        )
+    )
+
+    event = result.scalar_one_or_none()
+
+    if event is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Event not found",
+        )
+
+    # Опубликованные мероприятия доступны всем
+    if event.status == EventStatus.PUBLISHED:
+        return event
+
+    # Неавторизованный пользователь не видит черновики и скрытые мероприятия
+    if current_user is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Event not found",
+        )
+
+    # Модератор может просматривать любые мероприятия
+    if current_user.role == Role.MODERATOR:
+        return event
+
+    # Организатор может просматривать только свои мероприятия
+    if (
+        current_user.role == Role.ORGANIZER
+        and event.ownerId == current_user.id
+    ):
+        return event
+
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Event not found",
+    )
