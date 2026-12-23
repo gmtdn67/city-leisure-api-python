@@ -49,42 +49,35 @@ async def get_events(
     page_size: int = Query(default=10, alias="pageSize", ge=1, le=100),
     db: AsyncSession = Depends(get_db),
 ):
-    # Базовый запрос: только опубликованные мероприятия
     query = select(Event).where(
         Event.status == EventStatus.PUBLISHED
     )
 
-    # Фильтрация по городу
     if city:
         query = query.where(Event.city == city)
 
-    # Фильтрация по категории
     if category:
         query = query.where(
             Event.categories.any(Category.slug == category)
         )
 
-    # Фильтрация по датам
     if date_from:
         query = query.where(Event.startsAt >= date_from)
 
     if date_to:
         query = query.where(Event.startsAt <= date_to)
 
-    # Фильтрация по цене
     if min_price is not None:
         query = query.where(Event.price >= min_price)
 
     if max_price is not None:
         query = query.where(Event.price <= max_price)
 
-    # Получаем общее количество подходящих мероприятий
     count_query = select(func.count()).select_from(query.subquery())
 
     total_result = await db.execute(count_query)
     total = total_result.scalar_one()
 
-    # Сортировка
     sort_column = {
         "startsAt": Event.startsAt,
         "price": Event.price,
@@ -96,7 +89,6 @@ async def get_events(
     else:
         query = query.order_by(sort_column.asc().nullslast())
 
-    # Пагинация
     offset = (page - 1) * page_size
 
     query = (
@@ -194,7 +186,6 @@ async def get_my_events(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_role(Role.ORGANIZER)),
 ):
-    # Считаем общее количество мероприятий организатора
     count_result = await db.execute(
         select(func.count(Event.id)).where(
             Event.ownerId == current_user.id
@@ -202,7 +193,6 @@ async def get_my_events(
     )
     total = count_result.scalar_one()
 
-    # Получаем страницу мероприятий
     result = await db.execute(
         select(Event)
         .where(Event.ownerId == current_user.id)
@@ -247,22 +237,18 @@ async def get_event(
             detail="Event not found",
         )
 
-    # Опубликованные мероприятия доступны всем
     if event.status == EventStatus.PUBLISHED:
         return event
 
-    # Неавторизованный пользователь не видит черновики и скрытые мероприятия
     if current_user is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Event not found",
         )
 
-    # Модератор может просматривать любые мероприятия
     if current_user.role == Role.MODERATOR:
         return event
 
-    # Организатор может просматривать только свои мероприятия
     if (
         current_user.role == Role.ORGANIZER
         and event.ownerId == current_user.id
@@ -376,3 +362,95 @@ async def delete_event(
     await db.commit()
 
     return None
+
+@router.post("/{event_id}/publish", response_model=EventResponse)
+async def publish_event(
+    event_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_role(Role.ORGANIZER)),
+):
+    result = await db.execute(
+        select(Event)
+        .where(Event.id == event_id)
+        .options(
+            selectinload(Event.venue),
+            selectinload(Event.categories),
+        )
+    )
+
+    event = result.scalar_one_or_none()
+
+    if event is None or event.ownerId != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Event not found",
+        )
+
+    if event.status != EventStatus.DRAFT:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only draft events can be published",
+        )
+
+    missing_fields = []
+
+    if not event.title or not event.title.strip():
+        missing_fields.append("title")
+
+    if not event.description or not event.description.strip():
+        missing_fields.append("description")
+
+    if event.startsAt is None:
+        missing_fields.append("startsAt")
+
+    if event.endsAt is None:
+        missing_fields.append("endsAt")
+
+    if event.price is None:
+        missing_fields.append("price")
+
+    if event.ageRating is None:
+        missing_fields.append("ageRating")
+
+    if not event.city or not event.city.strip():
+        missing_fields.append("city")
+
+    if event.venueId is None or event.venue is None:
+        missing_fields.append("venueId")
+
+    if not event.categories:
+        missing_fields.append("categories")
+
+    if missing_fields:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "INCOMPLETE_EVENT",
+                "message": "Event cannot be published. Required fields are missing.",
+                "missingFields": missing_fields,
+            },
+        )
+
+    if event.endsAt <= event.startsAt:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "INVALID_EVENT_DATES",
+                "message": "Event end date must be later than start date.",
+            },
+        )
+
+    event.status = EventStatus.PUBLISHED
+
+    await db.commit()
+
+    result = await db.execute(
+        select(Event)
+        .where(Event.id == event_id)
+        .options(
+            selectinload(Event.venue),
+            selectinload(Event.categories),
+        )
+    )
+
+    return result.scalar_one()
