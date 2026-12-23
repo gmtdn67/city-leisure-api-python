@@ -21,7 +21,7 @@ from app.models.event import Event
 from app.models.enums import Role, EventStatus
 from app.schemas.event import CreateEventRequest, EventResponse, MyEventsResponse
 from fastapi import Depends, HTTPException, Query, status
-
+from app.schemas.event import UpdateEventRequest
 
 router = APIRouter(
     prefix="/events",
@@ -273,3 +273,83 @@ async def get_event(
         status_code=status.HTTP_404_NOT_FOUND,
         detail="Event not found",
     )
+
+@router.patch("/{event_id}", response_model=EventResponse)
+async def update_event(
+    event_id: int,
+    data: UpdateEventRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_role(Role.ORGANIZER)),
+):
+    result = await db.execute(
+        select(Event)
+        .where(Event.id == event_id)
+        .options(
+            selectinload(Event.venue),
+            selectinload(Event.categories),
+        )
+    )
+
+    event = result.scalar_one_or_none()
+
+    if event is None or event.ownerId != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Event not found",
+        )
+
+    update_data = data.model_dump(exclude_unset=True)
+
+    if "venueId" in update_data:
+        venue_id = update_data.pop("venueId")
+
+        if venue_id is None:
+            event.venueId = None
+        else:
+            venue_result = await db.execute(
+                select(Venue).where(Venue.id == venue_id)
+            )
+            venue = venue_result.scalar_one_or_none()
+
+            if venue is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Venue not found",
+                )
+
+            event.venueId = venue.id
+
+    if "categoryIds" in update_data:
+        category_ids = update_data.pop("categoryIds")
+
+        if category_ids is None:
+            event.categories = []
+        else:
+            category_result = await db.execute(
+                select(Category).where(Category.id.in_(category_ids))
+            )
+            categories = list(category_result.scalars().all())
+
+            if len(categories) != len(set(category_ids)):
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="One or more categories not found",
+                )
+
+            event.categories = categories
+
+    for field, value in update_data.items():
+        setattr(event, field, value)
+
+    await db.commit()
+
+    result = await db.execute(
+        select(Event)
+        .where(Event.id == event_id)
+        .options(
+            selectinload(Event.venue),
+            selectinload(Event.categories),
+        )
+    )
+
+    return result.scalar_one()

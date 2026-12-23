@@ -70,3 +70,18 @@ class MyEventsResponse(BaseModel):
     total: int
     page: int
     pageSize: int
+
+from pydantic import BaseModel, ConfigDict, Field
+from datetime import datetime
+
+
+class UpdateEventRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    description: str | None = None
+    startsAt: datetime | None = None
+    endsAt: datetime | None = None
+    price: int | None = Field(default=None, ge=0)
+    ageRating: int | None = Field(default=None, ge=0)
+    city: str | None = None
+    venueId: int | None = None
+    categoryIds: list[int] | None = None
