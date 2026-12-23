@@ -85,3 +85,16 @@ class UpdateEventRequest(BaseModel):
     city: str | None = None
     venueId: int | None = None
     categoryIds: list[int] | None = None
+
+class HideEventRequest(BaseModel):
+    reason: str = Field(min_length=1, max_length=1000)
+
+    @field_validator("reason")
+    @classmethod
+    def validate_reason(cls, value: str) -> str:
+        value = value.strip()
+
+        if not value:
+            raise ValueError("Reason cannot be empty")
+
+        return value

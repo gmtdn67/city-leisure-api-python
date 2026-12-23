@@ -8,7 +8,7 @@ from app.core.database import get_db
 from app.models.category import Category
 from app.models.enums import EventStatus
 from app.models.event import Event
-from app.schemas.event import EventListResponse
+from app.schemas.event import EventListResponse, HideEventRequest
 from fastapi import Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -441,6 +441,52 @@ async def publish_event(
         )
 
     event.status = EventStatus.PUBLISHED
+
+    await db.commit()
+
+    result = await db.execute(
+        select(Event)
+        .where(Event.id == event_id)
+        .options(
+            selectinload(Event.venue),
+            selectinload(Event.categories),
+        )
+    )
+
+    return result.scalar_one()
+
+@router.post("/{event_id}/hide", response_model=EventResponse)
+async def hide_event(
+    event_id: int,
+    data: HideEventRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_role(Role.MODERATOR)),
+):
+    result = await db.execute(
+        select(Event)
+        .where(Event.id == event_id)
+        .options(
+            selectinload(Event.venue),
+            selectinload(Event.categories),
+        )
+    )
+
+    event = result.scalar_one_or_none()
+
+    if event is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Event not found",
+        )
+
+    if event.status != EventStatus.PUBLISHED:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only published events can be hidden",
+        )
+
+    event.status = EventStatus.HIDDEN
+    event.hiddenReason = data.reason
 
     await db.commit()
 
