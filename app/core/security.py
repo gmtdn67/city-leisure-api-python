@@ -3,7 +3,7 @@ import hashlib
 import hmac
 import bcrypt
 from jose import jwt
-
+from uuid import uuid4
 from app.core.config import settings
 
 
@@ -58,6 +58,7 @@ def create_refresh_token(user_id: int) -> str:
         "sub": str(user_id),
         "type": "refresh",
         "exp": expires_at,
+        "jti": str(uuid4())
     }
 
     return jwt.encode(
